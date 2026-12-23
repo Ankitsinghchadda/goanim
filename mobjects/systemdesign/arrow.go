@@ -414,8 +414,24 @@ func (a *Arrow) renderSegments(r render.Renderer, eff style.Style, tok style.Tok
 	}
 }
 
-// renderCurved handles curved (cubic Bézier) routing.
-func (a *Arrow) renderCurved(r render.Renderer, eff style.Style, tok style.Tokens, stroke render.PathStyle) {
+// Path returns the arrow's shaft geometry for its current endpoints and
+// routing style. Feed it to cs.NewPacketStreamAlong or
+// animation.FollowPath so motion tracks bends and curves exactly.
+func (a *Arrow) Path() *geometry.Path {
+	if a.routing == RoutingCurved {
+		return a.curvePath()
+	}
+	path := geometry.NewPath()
+	for i, seg := range a.pathSegments() {
+		if i == 0 {
+			path.MoveTo(seg[0].X, seg[0].Y)
+		}
+		path.LineTo(seg[1].X, seg[1].Y)
+	}
+	return path
+}
+
+func (a *Arrow) curvePath() *geometry.Path {
 	p1, p2 := a.endpoints()
 	fs, ts := a.resolvedSides()
 	chord := p1.Distance(p2)
@@ -427,6 +443,12 @@ func (a *Arrow) renderCurved(r render.Renderer, eff style.Style, tok style.Token
 	path := geometry.NewPath()
 	path.MoveTo(p1.X, p1.Y)
 	path.CurveTo(c1.X, c1.Y, c2.X, c2.Y, p2.X, p2.Y)
+	return path
+}
+
+// renderCurved handles curved (cubic Bézier) routing.
+func (a *Arrow) renderCurved(r render.Renderer, eff style.Style, tok style.Tokens, stroke render.PathStyle) {
+	path := a.curvePath()
 	if a.reveal < 1 {
 		path = geometry.PathPrefix(path, geometry.PathLength(path)*a.reveal)
 	}

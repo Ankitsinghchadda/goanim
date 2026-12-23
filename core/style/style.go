@@ -60,8 +60,10 @@ type FontFamily uint8
 const (
 	FontFamilyUnset FontFamily = iota
 	FontHandDrawn              // Excalifont — pairs with Artist/Cartoonist
-	FontSans                   // Inter — pairs with Architect
-	FontMono                   // reserved
+	FontSans                   // Inter (Regular + Bold) — pairs with Architect
+	FontMono                   // JetBrains Mono (Regular + Bold) — code & terminals
+	FontHeadline               // Space Grotesk Bold — editorial headlines & hero stats
+	FontSerif                  // Latin Modern Roman (Regular + Bold) — textbook headings & labels
 )
 
 // FontSize picks the type size (mapped to points via Tokens).

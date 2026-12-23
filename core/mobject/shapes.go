@@ -228,13 +228,17 @@ func drawFilledStrokedReveal(rd render.Renderer, outlinePath *geometry.Path, eff
 		return
 	}
 
-	// Fill is binary — drawn only when reveal >= 0.6 (no opacity ramp).
-	// Sub-pixel transparency on filled regions runs into a color-space
-	// quirk in tdewolff/canvas where partial-alpha colors get drawn at
-	// near-zero brightness; keeping fills at full opacity sidesteps it.
-	const fillStart = 0.6
+	// Fill fades in once the outline is mostly sketched (reveal ≥ 0.35),
+	// ramping smoothly to full. The old binary pop at reveal 0.6
+	// sidestepped an alpha-premultiplication bug in ApplyOpacity (fixed
+	// — faded fills keep their hue now), so the ramp is safe.
+	const fillStart = 0.35
 	if reveal >= fillStart {
-		drawFilled(rd, eff, tok, polygon, seed)
+		tokFill := tok
+		if reveal < 1 {
+			tokFill.OpacityScale *= (reveal - fillStart) / (1 - fillStart)
+		}
+		drawFilled(rd, eff, tokFill, polygon, seed)
 	}
 
 	// Outline: opacity = reveal^0.7 (early ramp, taper to 1).

@@ -112,12 +112,17 @@ func (s *sequenceAnim) Apply(t float64) {
 					local = 1
 				}
 			}
-			a.Apply(local)
-			// Snap earlier children to their end state so visual
-			// invariants (final positions, final opacities) hold.
+			// Snap earlier children to their end state FIRST so the
+			// current child starts from the state its predecessors
+			// left behind — and, on contested properties (two children
+			// animating the same target), the current child wins.
+			// Snapping after the current child used to clobber its
+			// effect: Sequence(MoveTo(box, A), MoveTo(box, B)) froze
+			// the box at A for the whole second segment.
 			for j := 0; j < i; j++ {
 				s.anims[j].Apply(1)
 			}
+			a.Apply(local)
 			return
 		}
 		elapsed = end

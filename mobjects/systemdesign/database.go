@@ -59,6 +59,10 @@ func (d *Database) SetReveal(t float64) {
 // SetVisualScale applies a uniform scale.
 func (d *Database) SetVisualScale(s float64) { d.scale = s }
 
+// SetSize sets the cylinder dimensions (in user units). Bounds and
+// arrow attachment points follow.
+func (d *Database) SetSize(w, h float64) *Database { d.w, d.h = w, h; d.cacheS.invalidate(); return d }
+
 // MoveTo sets the center.
 func (d *Database) MoveTo(x, y float64) *Database {
 	d.SetPosition(x, y)

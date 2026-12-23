@@ -163,11 +163,16 @@ func ApplyOpacity(c color.Color, op float64) color.Color {
 	if op <= 0 {
 		return color.RGBA{}
 	}
+	// c.RGBA() returns ALPHA-PREMULTIPLIED channels, and color.RGBA is
+	// premultiplied by definition — fading must scale ALL four
+	// channels. Scaling only A (the old behavior) produced invalid
+	// colors (R,G,B > A) that broke the compositor's blend and shifted
+	// hue/brightness on every faded fill and stroke.
 	r, g, b, a := c.RGBA()
 	return color.RGBA{
-		R: uint8(r >> 8),
-		G: uint8(g >> 8),
-		B: uint8(b >> 8),
+		R: uint8(float64(r>>8) * op),
+		G: uint8(float64(g>>8) * op),
+		B: uint8(float64(b>>8) * op),
 		A: uint8(float64(a>>8) * op),
 	}
 }

@@ -230,16 +230,16 @@ func (ib *IconBase) SetReveal(t float64) {
 // Reveal returns the current reveal fraction.
 func (ib *IconBase) Reveal() float64 { return ib.reveal }
 
-// SetVisualScale cascades visual scale to scalable parts. Phase-10 —
-// after the scale changes, repositions the label so it clears the
-// new (scaled) body edge.
+// SetVisualScale scales the whole icon — body and inner details alike —
+// about its center. Parts keep their natural geometry; Render applies
+// the scale once through render.Scaled, so no part has to implement
+// scaling itself. The label keeps its type size and is repositioned to
+// clear the scaled body edge.
 func (ib *IconBase) SetVisualScale(s float64) {
-	ib.scale = s
-	for _, p := range ib.parts {
-		if r, ok := p.(interface{ SetVisualScale(float64) }); ok {
-			r.SetVisualScale(s)
-		}
+	if s < 0 {
+		s = 0
 	}
+	ib.scale = s
 	ib.positionLabel()
 }
 
@@ -260,9 +260,10 @@ func (ib *IconBase) VisualScale() float64 { return ib.scale }
 // Passes 2 and 3 are skipped when there's nothing to knock out (the
 // icon's effective fill is None or Solid, so no hatch is in the way).
 func (ib *IconBase) Render(r render.Renderer, ctx style.Context) {
-	if ib.reveal <= 0 {
+	if ib.reveal <= 0 || ib.scale <= 0 {
 		return
 	}
+	scaled := render.Scaled(r, ib.cx, ib.cy, ib.scale)
 
 	// Push the icon's own style into a child context so attributes set
 	// on the icon (notably DetailDensity, but also FillStyle overrides)
@@ -278,7 +279,7 @@ func (ib *IconBase) Render(r render.Renderer, ctx style.Context) {
 	// Pass 1: frame parts.
 	for i, part := range ib.parts {
 		if !ib.isDetail[i] {
-			part.Render(r, childCtx)
+			part.Render(scaled, childCtx)
 		}
 	}
 
@@ -292,14 +293,14 @@ func (ib *IconBase) Render(r render.Renderer, ctx style.Context) {
 			if !ib.isDetail[i] {
 				continue
 			}
-			drawKnockoutFor(r, part, koColor, koMargin, ib.reveal)
+			drawKnockoutFor(scaled, part, koColor, koMargin, ib.reveal)
 		}
 	}
 
 	// Pass 3: detail parts.
 	for i, part := range ib.parts {
 		if ib.isDetail[i] {
-			part.Render(r, childCtx)
+			part.Render(scaled, childCtx)
 		}
 	}
 

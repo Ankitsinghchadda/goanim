@@ -2,6 +2,7 @@ package direction
 
 import (
 	"image/color"
+	"math"
 	"time"
 
 	"github.com/ankitsinghchadda/goanim/core/animation"
@@ -278,13 +279,34 @@ func newCallout(target mobject.Mobject, text string, pos CalloutPosition) *callo
 // pillRect returns the pill background's center, width, height — sized
 // to the text plus padding, positioned relative to the target's bounds
 // according to c.pos.
+func (c *callout) pillSize(face render.FontFace, eff style.Style) (w, h, textSize float64) {
+	tok := style.TokensFor(eff)
+	textSize = tok.FontSizePx * 0.85
+	if tok.Roughness == 0 {
+		textSize = math.Max(tok.FontSizePx*0.92, 52)
+	}
+	w = float64(len([]rune(c.text)))*textSize*0.30 + 48
+	if face != nil {
+		if mw, ok := render.MeasureTextBold(face, c.text, textSize, tok.Roughness == 0); ok && mw > 0 {
+			w = mw + 48
+		}
+	}
+	h = math.Max(46, textSize*0.88)
+	return w, h, textSize
+}
+
 func (c *callout) pillRect() (cx, cy, w, h float64) {
+	return c.pillRectSized(nil, style.Style{})
+}
+
+func (c *callout) pillRectSized(face render.FontFace, eff style.Style) (cx, cy, w, h float64) {
 	b := c.target.Bounds()
-	// Estimate text width: 11px per character at FontMedium. Cheap
-	// approximation — close enough for positioning since the pill is
-	// padded on both sides.
-	w = float64(len(c.text))*11 + 36
-	h = 44
+	if eff.StrokeColor == nil && eff.FontFamily == style.FontFamilyUnset {
+		w = float64(len(c.text))*11 + 36
+		h = 44
+	} else {
+		w, h, _ = c.pillSize(face, eff)
+	}
 	const gap = 24
 	mx := (b.Min.X + b.Max.X) / 2
 	my := (b.Min.Y + b.Max.Y) / 2
@@ -317,43 +339,54 @@ func (c *callout) Render(rd render.Renderer, ctx style.Context) {
 	}
 	eff := ctx.Resolve(*c.Group.Style())
 	tok := style.TokensFor(eff)
-	cx, cy, w, h := c.pillRect()
+	face := ctx.FontFace(eff.FontFamily)
+	cx, cy, w, h := c.pillRectSized(face, eff)
+	_, _, textSize := c.pillSize(face, eff)
 	rev := c.reveal
 
-	// 1) Knock-out background — paint the pill region in the icon
-	//    fill color (or scene bg) so the text reads clearly over busy
-	//    diagrams behind.
-	var bgCol color.Color
-	if eff.FillColor != nil {
-		bgCol = eff.FillColor
-	} else {
-		bgCol = ctx.BgColor
-	}
-	if bgCol == nil {
-		bgCol = color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}
-	}
-	// Inflate slightly so the pill stroke has clean room.
-	pillBgPath := geometry.RectanglePath(cx-w/2-2, cy-h/2-2, w+4, h+4, tok.CornerRadius+6)
-	rd.DrawPath(pillBgPath, render.PathStyle{
-		Fill: style.ApplyOpacity(bgCol, rev),
-	})
-
-	// 2) Pill outline — respects sloppiness.
-	stroke := style.PathStyleStroke(eff, tok)
-	stroke.StrokeWidth *= 1.05
-	stroke.Stroke = style.ApplyOpacity(eff.StrokeColor, tok.OpacityScale*rev)
-	var pillStrokePath *geometry.Path
 	if tok.Roughness == 0 {
-		pillStrokePath = geometry.RectanglePath(cx-w/2, cy-h/2, w, h, tok.CornerRadius+6)
+		cardOpts := render.DefaultStudioCardOptions()
+		cardOpts.CornerRadius = h / 2
+		cardOpts.BorderColor = eff.StrokeColor
+		cardOpts.BorderWidth = 2.0
+		cardOpts.AccentColor = eff.StrokeColor
+		cardOpts.AccentAlpha = 0.14
+		cardOpts.Opacity = tok.OpacityScale * rev
+		render.DrawStudioCard(rd, geometry.RectFromCenter(geometry.Pt(cx, cy), w, h), cardOpts)
 	} else {
+		// 1) Knock-out background — paint the pill region in the icon
+		//    fill color (or scene bg) so the text reads clearly over busy
+		//    diagrams behind.
+		var bgCol color.Color
+		if eff.FillColor != nil {
+			bgCol = eff.FillColor
+		} else {
+			bgCol = ctx.BgColor
+		}
+		if bgCol == nil {
+			bgCol = color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}
+		}
+		// Inflate slightly so the pill stroke has clean room.
+		pillBgPath := geometry.RectanglePath(cx-w/2-2, cy-h/2-2, w+4, h+4, tok.CornerRadius+6)
+		rd.DrawPath(pillBgPath, render.PathStyle{
+			Fill: style.ApplyOpacity(bgCol, rev),
+		})
+
+		// 2) Pill outline — respects sloppiness.
+		stroke := style.PathStyleStroke(eff, tok)
+		stroke.StrokeWidth *= 1.05
+		stroke.Stroke = style.ApplyOpacity(eff.StrokeColor, tok.OpacityScale*rev)
 		opts := style.RoughOptions(eff, tok, c.seed)
 		opts.Roughness = tok.Roughness * 0.6
 		opts.DisableMultiStroke = true
-		pillStrokePath = rough.RoughRectangle(cx-w/2, cy-h/2, w, h, opts)
+		pillStrokePath := rough.RoughRectangle(cx-w/2, cy-h/2, w, h, opts)
+		rd.DrawPath(pillStrokePath, stroke)
 	}
-	rd.DrawPath(pillStrokePath, stroke)
 
 	// 3) Arrow from pill toward target's nearest edge.
+	stroke := style.PathStyleStroke(eff, tok)
+	stroke.StrokeWidth *= 1.05
+	stroke.Stroke = style.ApplyOpacity(eff.StrokeColor, tok.OpacityScale*rev)
 	tb := c.target.Bounds()
 	var from, to geometry.Point
 	switch c.pos {
@@ -380,10 +413,10 @@ func (c *callout) Render(rd render.Renderer, ctx style.Context) {
 	}
 
 	// 4) Text — centered in the pill.
-	face := ctx.FontFace(eff.FontFamily)
 	rd.DrawText(c.text, cx, cy, render.TextStyle{
 		Face:     face,
-		Size:     style.TokensFor(eff).FontSizePx * 0.7,
+		Size:     textSize,
+		Bold:     tok.Roughness == 0,
 		Color:    style.ApplyOpacity(eff.StrokeColor, rev),
 		Align:    render.AlignCenter,
 		Baseline: render.BaselineMiddle,

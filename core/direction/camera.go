@@ -1,6 +1,7 @@
 package direction
 
 import (
+	"math"
 	"time"
 
 	"github.com/ankitsinghchadda/goanim/core/animation"
@@ -76,12 +77,12 @@ func (c *Camera) ZoomTo(target mobject.Mobject, factor float64, duration time.Du
 	}
 }
 
-// PanTo pans the camera to a scene-space point without changing zoom.
+// PanTo pans the camera to a scene-space point without changing zoom
+// (whatever the zoom is when the pan begins).
 func (c *Camera) PanTo(x, y float64, duration time.Duration) animation.Animation {
 	return &camMove{
-		cam:    c,
-		fromCx: c.Cx, fromCy: c.Cy, fromZoom: c.Zoom,
-		toCx: x, toCy: y, toZoom: c.Zoom,
+		cam:  c,
+		toCx: x, toCy: y, keepZoom: true,
 		dur:  duration,
 		ease: easing.InOutCubic,
 	}
@@ -99,22 +100,32 @@ func (c *Camera) Reset(duration time.Duration) animation.Animation {
 }
 
 // camMove is the shared implementation behind ZoomTo / PanTo / Reset.
-// Reading the start state in the factory (when the animation is
-// constructed) rather than in Apply makes the animation idempotent —
-// re-applying at t=0 returns to the same starting viewport every time.
+// The start state is captured ONCE at the first Apply call — i.e.
+// when the move actually begins — so camera moves chain correctly
+// inside a Sequence (the second move starts from where the first one
+// ended). Capture-once keeps re-application within one play stable.
 type camMove struct {
 	cam      *Camera
 	fromCx   float64
 	fromCy   float64
 	fromZoom float64
+	captured bool
 	toCx     float64
 	toCy     float64
 	toZoom   float64
+	keepZoom bool // PanTo: hold whatever zoom is active at start
 	dur      time.Duration
 	ease     animation.EasingFunc
 }
 
 func (m *camMove) Apply(t float64) {
+	if !m.captured {
+		m.fromCx, m.fromCy, m.fromZoom = m.cam.Cx, m.cam.Cy, m.cam.Zoom
+		if m.keepZoom {
+			m.toZoom = m.fromZoom
+		}
+		m.captured = true
+	}
 	t = clamp01(t)
 	e := m.ease(t)
 	m.cam.Cx = m.fromCx + (m.toCx-m.fromCx)*e
@@ -123,6 +134,39 @@ func (m *camMove) Apply(t float64) {
 }
 func (m *camMove) Duration() time.Duration    { return m.dur }
 func (m *camMove) Targets() []mobject.Mobject { return nil } // camera targets nothing
+
+// Shake jolts the camera with decaying jitter and returns it exactly
+// to its starting viewport — the impact accent for crashes, slams and
+// dropped services. amplitude is the initial displacement in scene
+// units (zoom is untouched).
+func (c *Camera) Shake(amplitude float64, duration time.Duration) animation.Animation {
+	return &camShake{cam: c, amp: amplitude, dur: duration}
+}
+
+type camShake struct {
+	cam          *Camera
+	amp          float64
+	baseX, baseY float64
+	captured     bool
+	dur          time.Duration
+}
+
+func (s *camShake) Apply(t float64) {
+	if !s.captured {
+		s.baseX, s.baseY = s.cam.Cx, s.cam.Cy
+		s.captured = true
+	}
+	t = clamp01(t)
+	if t >= 1 {
+		s.cam.Cx, s.cam.Cy = s.baseX, s.baseY
+		return
+	}
+	decay := 1 - t
+	s.cam.Cx = s.baseX + s.amp*decay*(math.Sin(2*math.Pi*9*t)+0.5*math.Sin(2*math.Pi*23*t+1.3))
+	s.cam.Cy = s.baseY + s.amp*decay*(math.Cos(2*math.Pi*11*t+0.7)+0.5*math.Sin(2*math.Pi*19*t))
+}
+func (s *camShake) Duration() time.Duration    { return s.dur }
+func (s *camShake) Targets() []mobject.Mobject { return nil }
 
 // Focus is a composite: ZoomTo target at the given factor AND dim
 // every other mobject to dimAmount. UnFocus reverses the dimming. The

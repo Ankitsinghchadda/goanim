@@ -96,8 +96,8 @@ func (r *rackLines) Render(rd render.Renderer, ctx style.Context) {
 	eff := ctx.Resolve(*r.Group.Style())
 	tok := style.TokensFor(eff)
 	bb := r.Bounds()
-	rightX := bb.Max.X - 22
-	topY := bb.Max.Y - 24
+	rightX := bb.Max.X
+	topY := bb.Max.Y
 	for i := 0; i < 3; i++ {
 		y := topY - float64(i)*12
 		p1 := geometry.Pt(rightX-44, y)

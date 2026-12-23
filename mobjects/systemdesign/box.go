@@ -63,6 +63,10 @@ func (c *Client) SetReveal(t float64) {
 // SetVisualScale cascades a uniform scale to the rect.
 func (c *Client) SetVisualScale(s float64) { c.box.rect.SetVisualScale(s) }
 
+// SetSize sets the box dimensions (in user units). Bounds and arrow
+// attachment points follow, so wired arrows stay connected.
+func (c *Client) SetSize(w, h float64) *Client { c.box.rect.SetSize(w, h); return c }
+
 // WithStyle sets the per-mobject style override.
 func (c *Client) WithStyle(s style.Style) *Client {
 	c.box.rect.SetStyle(s)
@@ -106,6 +110,10 @@ func (s *Server) SetReveal(t float64) {
 
 // SetVisualScale cascades a uniform scale to the rect.
 func (s *Server) SetVisualScale(v float64) { s.box.rect.SetVisualScale(v) }
+
+// SetSize sets the box dimensions (in user units). Bounds and arrow
+// attachment points follow, so wired arrows stay connected.
+func (s *Server) SetSize(w, h float64) *Server { s.box.rect.SetSize(w, h); return s }
 
 // WithStyle sets the per-mobject style override on the rect (label inherits).
 func (s *Server) WithStyle(st style.Style) *Server {

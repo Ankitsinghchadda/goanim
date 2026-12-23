@@ -173,6 +173,7 @@ Every numbered example demonstrates one feature axis. Run each with
 | 07  | `07_system_diagram`    | Full system diagram: layout + arrows + packet flow MP4.     |
 | 08  | `08_camera_direction`  | Pause, Camera (Zoom / Focus), LaserPointer.                 |
 | 09  | `09_full_explainer`    | A 90-second scripted teaching video — direction layer at scale. |
+|     | `sysviz_showcase`      | The system design video kit: nine chapter frames and an animated story. |
 |     | `showcase`             | The promotional video embedded at the top of this README.   |
 
 Set `VARIANT=crisp` (or `=sketchy`) to render only one variant for
@@ -281,6 +282,27 @@ Full list:
 - **Dataflow**: `Queue`, `Stack`, `Cache`
 - **Observability**: `Metrics`, `Logs`, `Tracing`
 - **Endpoints**: `User`, `MobileClient`, `IoTDevice`
+
+## System design video kit
+
+`mobjects/sysviz` is a complete visual language for long-form system
+design explainers: dark charcoal look, serif titles, and components
+that stay on screen and change state instead of being redrawn. It has
+servers, databases, a phone with a live app screen, dials, traffic
+links, tables, queues, guards, characters, crowds and a world map.
+
+```go
+s := scene.NewScene(1920, 1080).WithRenderer(r)
+sysviz.Setup(s)
+
+b := sysviz.NewBoard(s) // one diagram for the whole video
+web := sysviz.NewServer(1, "server").MoveTo(-200, 0)
+s.Play(enc, b.Place("web", web, 500*time.Millisecond))
+s.Play(enc, web.StatusTo(sysviz.Overloaded, time.Second))
+```
+
+See [docs/sysviz.md](docs/sysviz.md), or render everything with
+`go run ./examples/sysviz_showcase -out out_sysviz -video`.
 
 ## Direction layer
 
@@ -396,4 +418,8 @@ Bug reports, feature requests, and PRs are welcome. See
 - Code: [MIT](LICENSE).
 - Excalifont: SIL OFL 1.1 — `core/render/embed/LICENSE.Excalifont`.
 - Inter: SIL OFL 1.1 — `core/render/embed/LICENSE.Inter`.
+- JetBrains Mono: SIL OFL 1.1 — `core/render/embed/LICENSE.JetBrainsMono`.
+- Space Grotesk: SIL OFL 1.1 — `core/render/embed/LICENSE.SpaceGrotesk`.
+- Latin Modern Roman: GUST Font License, via `github.com/go-fonts/latin-modern`.
+- World map: Natural Earth 1:110m land (public domain).
 - LaTeX rendering via `star-tex.org/x/tex` (BSD-style; see go.sum).

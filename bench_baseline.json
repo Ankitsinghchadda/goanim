@@ -1,26 +1,67 @@
 {
-  "generated": "2026-05-22T12:41:28.421861+05:30",
+  "generated": "2026-06-10T11:50:36.046782+05:30",
   "runs_per_scene": 1,
   "results": [
     {
       "scene": "small",
       "style": "crisp",
-      "wall_time_ms": 45127,
+      "wall_time_ms": 918,
       "frames": 261,
-      "fps": 5.783615573976841,
-      "alloc_bytes": 63276664312,
-      "num_allocs": 2167368319,
-      "peak_rss_bytes": 711688192
+      "fps": 284.1886190352205,
+      "alloc_bytes": 3989854208,
+      "num_allocs": 2131620,
+      "peak_rss_bytes": 535003136
     },
     {
       "scene": "small",
       "style": "sketchy",
-      "wall_time_ms": 50638,
+      "wall_time_ms": 3136,
       "frames": 261,
-      "fps": 5.154212295748669,
-      "alloc_bytes": 66911463808,
-      "num_allocs": 2190937580,
-      "peak_rss_bytes": 711688192
+      "fps": 83.20123829760955,
+      "alloc_bytes": 6664573224,
+      "num_allocs": 21891302,
+      "peak_rss_bytes": 536150016
+    },
+    {
+      "scene": "medium",
+      "style": "crisp",
+      "wall_time_ms": 4295,
+      "frames": 1417,
+      "fps": 329.8826349474594,
+      "alloc_bytes": 14219958496,
+      "num_allocs": 20821923,
+      "peak_rss_bytes": 543752192
+    },
+    {
+      "scene": "medium",
+      "style": "sketchy",
+      "wall_time_ms": 29755,
+      "frames": 1417,
+      "fps": 47.621975481538584,
+      "alloc_bytes": 38009256544,
+      "num_allocs": 217881592,
+      "peak_rss_bytes": 544145408
+    },
+    {
+      "scene": "large",
+      "style": "crisp",
+      "wall_time_ms": 11163,
+      "frames": 3394,
+      "fps": 304.0169890526596,
+      "alloc_bytes": 33000895864,
+      "num_allocs": 105611812,
+      "peak_rss_bytes": 544555008
+    },
+    {
+      "scene": "large",
+      "style": "sketchy",
+      "wall_time_ms": 99166,
+      "frames": 3394,
+      "fps": 34.225429773903635,
+      "alloc_bytes": 111169840208,
+      "num_allocs": 766345369,
+      "peak_rss_bytes": 544800768
     }
-  ]
+  ],
+  "notes": "parallel raster + frame memo"
 }

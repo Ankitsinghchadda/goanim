@@ -3,16 +3,34 @@ package render
 import (
 	_ "embed"
 	"fmt"
+	"sync"
 )
 
-//go:embed embed/Inter-Regular.ttf
-var interTTF []byte
+var (
+	//go:embed embed/Inter-Regular.ttf
+	interTTF []byte
+	//go:embed embed/Inter-Bold.ttf
+	interBoldTTF []byte
 
-// Inter returns a FontFace backed by Inter (OFL 1.1) — the bundled
-// sans-serif used for the Architect style.
+	defaultInterOnce sync.Once
+	defaultInterFace FontFace
+)
+
+// Inter returns a FontFace backed by Inter Regular + Inter Bold (OFL 1.1) —
+// the bundled crisp sans-serif used for clean diagrams and body text.
 func Inter() (FontFace, error) {
 	if len(interTTF) == 0 {
-		return nil, fmt.Errorf("render: Inter not embedded")
+		return nil, fmt.Errorf("render: Inter-Regular not embedded")
 	}
-	return LoadFont("Inter", interTTF)
+	return LoadFontWithBold("Inter", interTTF, interBoldTTF)
+}
+
+// DefaultInter returns a shared thread-safe Inter FontFace.
+func DefaultInter() FontFace {
+	defaultInterOnce.Do(func() {
+		if f, err := Inter(); err == nil {
+			defaultInterFace = f
+		}
+	})
+	return defaultInterFace
 }

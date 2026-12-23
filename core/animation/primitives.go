@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ankitsinghchadda/goanim/core/animation/easing"
+	"github.com/ankitsinghchadda/goanim/core/geometry"
 	"github.com/ankitsinghchadda/goanim/core/mobject"
 	"github.com/ankitsinghchadda/goanim/core/style"
 )
@@ -45,22 +46,31 @@ func (a *opacityAnim) Targets() []mobject.Mobject { return []mobject.Mobject{a.t
 
 // MoveTo translates the target to absolute (x, y).
 //
+// The start position is captured at the FIRST Apply call — i.e. when
+// the animation actually begins — not at construction. That's what
+// lets movements chain: in Sequence(MoveTo(box, A), MoveTo(box, B)),
+// the second move starts from A even though it was constructed while
+// the box was still at its original position.
+//
 // Crucial property for temporal stability: position is updated via
 // SetPosition, NOT by regenerating the mobject. The rough geometry
 // cached inside the mobject is reused as-is, just translated to the
 // new center.
 func MoveTo(target Positioner, x, y float64, duration time.Duration) Animation {
-	fromX, fromY := target.Position()
 	return &moveAnim{
-		target: target, fromX: fromX, fromY: fromY,
-		toX: x, toY: y, dur: duration, ease: easing.OutCubic,
+		target: target, toX: x, toY: y,
+		dur: duration, ease: easing.OutCubic,
 	}
 }
 
-// Shift translates the target by (dx, dy).
+// Shift translates the target by (dx, dy), relative to wherever the
+// target is when the animation starts (first Apply call), so shifts
+// chain correctly after other movements.
 func Shift(target Positioner, dx, dy float64, duration time.Duration) Animation {
-	fromX, fromY := target.Position()
-	return MoveTo(target, fromX+dx, fromY+dy, duration)
+	return &moveAnim{
+		target: target, relative: true, dx: dx, dy: dy,
+		dur: duration, ease: easing.OutCubic,
+	}
 }
 
 // MoveAlong moves the target along an arbitrary path. Useful for
@@ -89,6 +99,16 @@ func NewPathFromSamples(length float64, sample func(arc float64) (x, y float64))
 	return &pathArg{length: length, sample: sample}
 }
 
+// FollowPath moves target along a geometry.Path at constant speed (then
+// shaped by the default linear easing). Pair it with
+// systemdesign.Arrow.Path to send a packet down a routed arrow.
+func FollowPath(target Positioner, path *geometry.Path, duration time.Duration) Animation {
+	return MoveAlong(target, NewPathFromSamples(geometry.PathLength(path), func(arc float64) (float64, float64) {
+		p := geometry.PointAlongPath(path, arc)
+		return p.X, p.Y
+	}), duration)
+}
+
 type alongAnim struct {
 	target Positioner
 	path   *geometryPath
@@ -106,14 +126,31 @@ func (a *alongAnim) Duration() time.Duration    { return a.dur }
 func (a *alongAnim) Targets() []mobject.Mobject { return []mobject.Mobject{a.target} }
 
 type moveAnim struct {
-	target       Positioner
+	target   Positioner
+	toX, toY float64
+	// relative mode (Shift): the destination is start + (dx, dy),
+	// resolved when the start position is captured.
+	relative bool
+	dx, dy   float64
+
+	// Start state, captured lazily at the first Apply call so chained
+	// movements compose (see MoveTo doc). captured-once semantics keep
+	// non-monotonic seeks within one play stable.
 	fromX, fromY float64
-	toX, toY     float64
-	dur          time.Duration
-	ease         EasingFunc
+	captured     bool
+
+	dur  time.Duration
+	ease EasingFunc
 }
 
 func (a *moveAnim) Apply(t float64) {
+	if !a.captured {
+		a.fromX, a.fromY = a.target.Position()
+		if a.relative {
+			a.toX, a.toY = a.fromX+a.dx, a.fromY+a.dy
+		}
+		a.captured = true
+	}
 	t = clamp01(t)
 	p := a.ease(t)
 	x := a.fromX + (a.toX-a.fromX)*p

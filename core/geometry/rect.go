@@ -69,6 +69,23 @@ func (r Rect) Union(s Rect) Rect {
 	}
 }
 
+// Intersect returns the overlapping region of r and s, or an empty Rect
+// if they do not overlap.
+func (r Rect) Intersect(s Rect) Rect {
+	if r.Empty() || s.Empty() {
+		return Rect{Min: Point{1, 1}, Max: Point{-1, -1}}
+	}
+	return Rect{
+		Min: Point{math.Max(r.Min.X, s.Min.X), math.Max(r.Min.Y, s.Min.Y)},
+		Max: Point{math.Min(r.Max.X, s.Max.X), math.Min(r.Max.Y, s.Max.Y)},
+	}
+}
+
+// Overlaps reports whether r and s share a non-empty intersection.
+func (r Rect) Overlaps(s Rect) bool {
+	return !r.Intersect(s).Empty()
+}
+
 // Inset returns r with all four sides moved inward by d. Negative d expands.
 func (r Rect) Inset(d float64) Rect {
 	return Rect{

@@ -1,7 +1,9 @@
 package scene
 
 import (
+	"image"
 	"image/color"
+	"slices"
 
 	"github.com/ankitsinghchadda/goanim/core/mobject"
 	"github.com/ankitsinghchadda/goanim/core/render"
@@ -48,6 +50,35 @@ type Scene struct {
 	// scene constructs a default Camera in NewScene; callers can
 	// override.
 	Camera Camera
+
+	// RenderWorkers is the number of goroutines rasterizing frames in
+	// parallel during Play. 0 (the default) means GOMAXPROCS; 1 forces
+	// the sequential path. Parallel rendering requires the Renderer to
+	// implement render.Snapshotter (CanvasRenderer does); other
+	// renderers always run sequentially. Frame ORDER and OUTPUT are
+	// identical in both modes — animations are still applied on a
+	// single goroutine; only rasterization fans out.
+	RenderWorkers int
+
+	// FrameStride, when > 1, renders every Nth frame and writes it N
+	// times — an N× cheaper preview that keeps the video's duration
+	// and timing (motion plays back at 1/N temporal resolution).
+	// 0 or 1 means render every frame.
+	FrameStride int
+
+	// Progress, when non-nil, is called after each frame is written
+	// during Play / PlayStill with the per-Play frame counts. With
+	// parallel rendering the callback runs on the writer goroutine.
+	// See StderrProgress for a ready-made reporter.
+	Progress ProgressFunc
+
+	// lastFrameHash / lastFrameImg memoize the most recently
+	// rasterized frame across Play calls: when a frame's snapshot
+	// hash matches, the player reuses the pixels instead of
+	// rasterizing again. This generalizes the Pause fast path to any
+	// held-still stretch (e.g. narration-paced beats).
+	lastFrameHash uint64
+	lastFrameImg  image.Image
 }
 
 // NewScene constructs a Scene with sane defaults: 60 FPS, white bg,
@@ -80,6 +111,16 @@ func (s *Scene) WithFont(fam style.FontFamily, face render.FontFace) *Scene {
 // mobjects. Most callers build a direction.Camera and pass it here.
 func (s *Scene) WithCamera(c Camera) *Scene { s.Camera = c; return s }
 
+// WithRenderWorkers sets the rasterization worker count (see
+// RenderWorkers). 0 = GOMAXPROCS (default), 1 = sequential.
+func (s *Scene) WithRenderWorkers(n int) *Scene { s.RenderWorkers = n; return s }
+
+// WithFrameStride sets the preview frame stride (see FrameStride).
+func (s *Scene) WithFrameStride(n int) *Scene { s.FrameStride = n; return s }
+
+// WithProgress sets the per-frame progress callback (see Progress).
+func (s *Scene) WithProgress(p ProgressFunc) *Scene { s.Progress = p; return s }
+
 // Add appends one or more mobjects.
 func (s *Scene) Add(m ...mobject.Mobject) { s.Mobjects = append(s.Mobjects, m...) }
 
@@ -102,6 +143,34 @@ func (s *Scene) Context() style.Context {
 	}
 }
 
+// orderedMobjects returns s.Mobjects sorted stably by mobject.ZIndexed
+// (default 0). Fast-paths with zero allocation when all mobjects are z=0.
+func (s *Scene) orderedMobjects() []mobject.Mobject {
+	hasZ := false
+	for _, m := range s.Mobjects {
+		if zi, ok := m.(mobject.ZIndexed); ok && zi.ZIndex() != 0 {
+			hasZ = true
+			break
+		}
+	}
+	if !hasZ {
+		return s.Mobjects
+	}
+	sorted := make([]mobject.Mobject, len(s.Mobjects))
+	copy(sorted, s.Mobjects)
+	slices.SortStableFunc(sorted, func(a, b mobject.Mobject) int {
+		za, zb := 0, 0
+		if zi, ok := a.(mobject.ZIndexed); ok {
+			za = zi.ZIndex()
+		}
+		if zi, ok := b.(mobject.ZIndexed); ok {
+			zb = zi.ZIndex()
+		}
+		return za - zb
+	})
+	return sorted
+}
+
 // RenderFrame draws every live mobject onto the renderer. Caller is
 // responsible for BeginFrame and EncodePNG/WriteFrame around it.
 //
@@ -113,7 +182,7 @@ func (s *Scene) RenderFrame() {
 		s.Renderer.SetCamera(cx, cy, s.Camera.ZoomLevel())
 	}
 	ctx := s.Context()
-	for _, m := range s.Mobjects {
+	for _, m := range s.orderedMobjects() {
 		m.Render(s.Renderer, ctx)
 	}
 }

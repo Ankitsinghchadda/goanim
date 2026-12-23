@@ -8,13 +8,36 @@ import (
 	"github.com/ankitsinghchadda/goanim/core/geometry"
 )
 
+// GradientStop defines a color stop along a Gradient at Offset in [0, 1].
+type GradientStop struct {
+	Offset float64
+	Color  color.Color
+}
+
+// Gradient defines a linear or radial color fill in user-space coordinates.
+type Gradient struct {
+	Radial      bool
+	Start, End  geometry.Point // user-space endpoints (or centers when Radial)
+	StartRadius float64        // radial inner radius
+	EndRadius   float64        // radial outer radius
+	Stops       []GradientStop
+}
+
+// TextMetrics holds real font vertical metrics in user-space units at a given size.
+type TextMetrics struct {
+	CapHeight  float64
+	Ascent     float64
+	Descent    float64
+	LineHeight float64
+}
+
 // PathStyle describes how to stroke and/or fill a path.
 //
 // A zero-alpha Stroke disables stroking; a zero-alpha Fill disables
 // filling. StrokeWidth is in user-space units (post-camera transform).
 // StrokeCap and StrokeJoin control corner and endpoint geometry.
-// DashArray, when non-empty, draws a dashed/dotted stroke (in canvas
-// units; pairs of (dash, gap, dash, gap, ...)).
+// DashArray, when non-empty, draws a dashed/dotted stroke: pairs of
+// (dash, gap, dash, gap, ...) in multiples of StrokeWidth.
 //
 // IgnoreCamera marks this path as frame-fixed: the renderer bypasses
 // the camera transform and renders the path's user-space coordinates
@@ -27,6 +50,9 @@ type PathStyle struct {
 	StrokeCap    StrokeCap
 	StrokeJoin   StrokeJoin
 	Fill         color.Color
+	FillGradient *Gradient // optional linear/radial gradient fill (overrides Fill when len(Stops)>=2)
+	GlowColor    color.Color
+	GlowRadius   float64 // soft outer glow radius in user-space units
 	DashArray    []float64
 	DashOffset   float64
 	IgnoreCamera bool
@@ -56,12 +82,30 @@ const (
 // Captions use this so their position and size stay constant when
 // the camera moves or zooms.
 type TextStyle struct {
-	Face         FontFace // if nil, the renderer's default face is used
-	Size         float64  // user-space units
-	Color        color.Color
-	Align        TextAlign
-	Baseline     TextBaseline
-	IgnoreCamera bool
+	Face          FontFace // if nil, the renderer's default face is used
+	Size          float64  // user-space units
+	Color         color.Color
+	Bold          bool    // use bold font weight when loaded on Face
+	LetterSpacing float64 // extra space between runes in user-space units
+	ShadowColor   color.Color
+	ShadowOffsetX float64
+	ShadowOffsetY float64
+	Align         TextAlign
+	Baseline      TextBaseline
+	IgnoreCamera  bool
+}
+
+// ImageOptions configures DrawImage placement, opacity, corner radius,
+// rotation, cropping, and camera participation.
+type ImageOptions struct {
+	X, Y         float64         // center in user-space coordinates
+	Width        float64         // target width in user-space units (required > 0)
+	Height       float64         // target height in user-space units; <= 0 preserves aspect ratio
+	Opacity      float64         // (0, 1]; <= 0 is treated as 1.0 (callers skip DrawImage when hidden)
+	RotationDeg  float64         // counter-clockwise degrees around (X, Y)
+	CornerRadius float64         // rounded corner radius in user-space units
+	Crop         image.Rectangle // source pixel crop rect; empty uses full image bounds
+	IgnoreCamera bool            // true = frame-fixed HUD space
 }
 
 // TextAlign controls horizontal alignment relative to the anchor point.
@@ -122,6 +166,16 @@ type Renderer interface {
 	// the given style.
 	DrawText(s string, x, y float64, style TextStyle)
 
+	// DrawImage draws a raster image onto the canvas in user-space coordinates.
+	DrawImage(img image.Image, opts ImageOptions)
+
+	// PushClip restricts subsequent drawing in the matching coordinate
+	// space (world or IgnoreCamera) to rect until PopClip is called.
+	PushClip(rect geometry.Rect, ignoreCamera bool)
+
+	// PopClip removes the most recently pushed clip rectangle.
+	PopClip()
+
 	// Image returns the most recently rendered frame.
 	Image() image.Image
 
@@ -139,4 +193,12 @@ type Options struct {
 	// DefaultFont is the FontFace used for DrawText calls that don't
 	// specify a Face. May be nil if no text is drawn.
 	DefaultFont FontFace
+
+	// Vignette (0 = off; 0.3..0.45 typical) darkens the outer corners of
+	// each rendered frame for cinematic depth.
+	Vignette float64
+
+	// FilmGrain (0 = off; 0.012..0.025 typical) applies deterministic
+	// sub-band dithering noise to eliminate 8-bit gradient banding on dark canvases.
+	FilmGrain float64
 }

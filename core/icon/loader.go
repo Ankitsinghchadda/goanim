@@ -3,6 +3,7 @@ package icon
 import (
 	"errors"
 	"image"
+	_ "image/jpeg"
 	_ "image/png"
 	"os"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/ankitsinghchadda/goanim/core/mobject"
 	"github.com/ankitsinghchadda/goanim/core/render"
 	"github.com/ankitsinghchadda/goanim/core/style"
+	"github.com/tdewolff/canvas"
+	"github.com/tdewolff/canvas/renderers/rasterizer"
 )
 
 // LoadOptions configures a custom-asset icon load.
@@ -21,10 +24,9 @@ type LoadOptions struct {
 	Label string
 }
 
-// LoadPNG embeds a PNG file as an icon — useful for branded service
-// logos that should keep their original colors. The asset is drawn
-// at the requested Size, preserving aspect ratio. Style-aware
-// re-rendering is not applied; the PNG appears as-is.
+// LoadPNG embeds a PNG or JPEG file as an icon — useful for branded
+// service logos that should keep their original colors. The asset is
+// drawn at the requested Size, preserving aspect ratio.
 func LoadPNG(path string, opts LoadOptions) (*IconBase, error) {
 	if opts.Size <= 0 {
 		opts.Size = 120
@@ -45,27 +47,45 @@ func LoadPNG(path string, opts LoadOptions) (*IconBase, error) {
 	aspect := float64(b.Dy()) / float64(b.Dx())
 	bodyH := opts.Size * aspect
 	ic := New(0, opts.Size, bodyH, opts.Label)
-	ic.Add(&imageMobject{img: img, w: opts.Size, h: bodyH})
+	ic.Add(&imageMobject{img: img, w: opts.Size, h: bodyH, reveal: 1, scale: 1})
 	return ic, nil
 }
 
-// LoadSVG is reserved for a Phase-4 SVG parsing pass. Returns
-// ErrUnimplemented today — point users to LoadPNG or to constructing
-// icons programmatically via the icons package.
+// LoadSVG parses an SVG file, rasterizes it cleanly at 2x target
+// resolution into an in-memory image, and wraps it in an IconBase.
 func LoadSVG(path string, opts LoadOptions) (*IconBase, error) {
-	return nil, ErrUnimplemented
+	if opts.Size <= 0 {
+		opts.Size = 120
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	c, err := canvas.ParseSVG(f)
+	if err != nil {
+		return nil, err
+	}
+	svgW, svgH := c.Size()
+	if svgW <= 0 || svgH <= 0 {
+		return nil, errors.New("icon.LoadSVG: empty SVG dimensions")
+	}
+	targetResW := opts.Size * 2
+	scale := targetResW / svgW
+	img := rasterizer.Draw(c, canvas.DPMM(scale), canvas.DefaultColorSpace)
+	bodyH := opts.Size * (svgH / svgW)
+	ic := New(0, opts.Size, bodyH, opts.Label)
+	ic.Add(&imageMobject{img: img, w: opts.Size, h: bodyH, reveal: 1, scale: 1})
+	return ic, nil
 }
 
-// ErrUnimplemented marks features that are stubbed but not yet built.
-var ErrUnimplemented = errors.New("icon: SVG loader is a Phase-4 follow-up; use LoadPNG or build icons programmatically for now")
-
-// imageMobject is a tiny mobject that draws a raw image at a fixed
-// width/height. It does not participate in the style system —
-// branded logos render the same in every preset.
+// imageMobject draws a raster image centered at (cx, cy) scaled to (w*scale, h*scale).
 type imageMobject struct {
 	img    image.Image
 	w, h   float64
 	cx, cy float64
+	reveal float64
+	scale  float64
 }
 
 func (im *imageMobject) Children() []mobject.Mobject  { return nil }
@@ -74,12 +94,38 @@ func (im *imageMobject) Style() *style.Style          { return &style.Style{} }
 func (im *imageMobject) SetStyle(style.Style)         {}
 func (im *imageMobject) Position() (float64, float64) { return im.cx, im.cy }
 func (im *imageMobject) SetPosition(x, y float64)     { im.cx, im.cy = x, y }
-func (im *imageMobject) Render(r render.Renderer, _ style.Context) {
-	// We don't have a "DrawImage" on the Renderer interface yet — that's
-	// a tiny extension needed to land branded-PNG support. For now,
-	// this is a no-op. Phase-4 follow-up: add Renderer.DrawImage.
-	_ = im.img
+func (im *imageMobject) SetReveal(v float64) {
+	if v < 0 {
+		v = 0
+	}
+	if v > 1 {
+		v = 1
+	}
+	im.reveal = v
+}
+func (im *imageMobject) SetVisualScale(s float64) { im.scale = s }
+func (im *imageMobject) Render(r render.Renderer, ctx style.Context) {
+	if im.img == nil || im.reveal <= 0 || im.scale <= 0 {
+		return
+	}
+	eff := ctx.Resolve(style.Style{})
+	tok := style.TokensFor(eff)
+	op := tok.OpacityScale * im.reveal
+	if op <= 0 {
+		return
+	}
+	r.DrawImage(im.img, render.ImageOptions{
+		X:       im.cx,
+		Y:       im.cy,
+		Width:   im.w * im.scale,
+		Height:  im.h * im.scale,
+		Opacity: op,
+	})
 }
 func (im *imageMobject) Bounds() geometry.Rect {
-	return geometry.RectFromCenter(geometry.Pt(im.cx, im.cy), im.w, im.h)
+	s := im.scale
+	if s <= 0 {
+		s = 1
+	}
+	return geometry.RectFromCenter(geometry.Pt(im.cx, im.cy), im.w*s, im.h*s)
 }

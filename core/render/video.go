@@ -34,8 +34,25 @@ type VideoOptions struct {
 	// Preset is the libx264 speed/quality tradeoff. "slow" is the
 	// default; "veryfast" for quick iterations.
 	Preset string
+	// AudioFile, when set, is muxed into the output as an AAC track
+	// during the encode (no separate mux step). Typically the master
+	// narration WAV from storyboard.BuildNarrationWAV. The output is
+	// trimmed to the shorter of video and audio.
+	AudioFile string
 	// FFmpegPath overrides the binary name (default: "ffmpeg").
 	FFmpegPath string
+}
+
+// Preview returns a copy of o tuned for fast iteration: CRF 28 and the
+// "ultrafast" libx264 preset. Combine with Scene.WithFrameStride for
+// an additional N× rasterization saving:
+//
+//	enc, _ := render.NewVideoEncoder(out, opts.Preview())
+//	sc.WithFrameStride(3)
+func (o VideoOptions) Preview() VideoOptions {
+	o.CRF = 28
+	o.Preset = "ultrafast"
+	return o
 }
 
 // NewVideoEncoder starts ffmpeg and returns an encoder ready to
@@ -70,13 +87,24 @@ func NewVideoEncoder(outPath string, opts VideoOptions) (*VideoEncoder, error) {
 		"-s", fmt.Sprintf("%dx%d", opts.Width, opts.Height),
 		"-r", fmt.Sprintf("%d", opts.FPS),
 		"-i", "-", // input from stdin
+	}
+	if opts.AudioFile != "" {
+		args = append(args, "-i", opts.AudioFile)
+	}
+	args = append(args,
 		"-c:v", "libx264",
 		"-pix_fmt", "yuv420p", // broad compatibility
 		"-preset", opts.Preset,
 		"-crf", fmt.Sprintf("%d", opts.CRF),
-		"-movflags", "+faststart",
-		outPath,
+	)
+	if opts.AudioFile != "" {
+		args = append(args,
+			"-c:a", "aac", "-b:a", "192k",
+			"-map", "0:v:0", "-map", "1:a:0",
+			"-shortest",
+		)
 	}
+	args = append(args, "-movflags", "+faststart", outPath)
 	cmd := exec.Command(bin, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -149,6 +177,29 @@ func (v *VideoEncoder) Close() error {
 	}
 	if err := v.cmd.Wait(); err != nil {
 		return fmt.Errorf("render: ffmpeg exit: %w", err)
+	}
+	return nil
+}
+
+// MuxAudio combines an already-rendered video with an audio track
+// (video stream copied, audio encoded to AAC, output trimmed to the
+// shorter input). Prefer VideoOptions.AudioFile to mux during the
+// encode; this is for adding audio to an existing file.
+func MuxAudio(videoPath, audioPath, outPath string) error {
+	bin := "ffmpeg"
+	if _, err := exec.LookPath(bin); err != nil {
+		return fmt.Errorf("render: ffmpeg not found on PATH: %w", err)
+	}
+	cmd := exec.Command(bin,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-i", videoPath, "-i", audioPath,
+		"-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+		"-map", "0:v:0", "-map", "1:a:0",
+		"-shortest", outPath,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("render: mux audio: %w\n%s", err, out)
 	}
 	return nil
 }

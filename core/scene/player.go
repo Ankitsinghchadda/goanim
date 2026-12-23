@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"runtime"
 	"time"
 
 	"github.com/ankitsinghchadda/goanim/core/animation"
 	"github.com/ankitsinghchadda/goanim/core/mobject"
+	"github.com/ankitsinghchadda/goanim/core/render"
 )
 
 // FrameWriter receives one image per scene frame from Play / PlayStill.
@@ -93,6 +95,10 @@ func (s *Scene) playAny(sink FrameWriter, anim animation.Animation) (int, error)
 // responsible for handling repeated identical writes — VideoEncoder
 // writes them straight through to ffmpeg, which compresses them
 // near-instantly because the inter-frame delta is zero.
+//
+// When the renderer supports snapshots, the single render also goes
+// through the frame-hash memo: a Pause whose frame matches the last
+// rendered frame costs zero rasterizations.
 func (s *Scene) runConstantFrames(sink FrameWriter, total time.Duration) (int, error) {
 	if s.FPS <= 0 {
 		s.FPS = 60
@@ -105,16 +111,45 @@ func (s *Scene) runConstantFrames(sink FrameWriter, total time.Duration) (int, e
 		return 0, nil
 	}
 	// Render once.
-	s.Renderer.BeginFrame(s.Width, s.Height, s.bgColor())
-	s.applyCameraToRenderer()
-	s.renderAllMobjects()
-	img := s.Renderer.Image()
+	s.buildFrame()
+	img := s.rasterizeMemoized()
 	for i := 0; i < numFrames; i++ {
 		if err := sink.WriteFrame(img); err != nil {
 			return i, fmt.Errorf("write frame %d: %w", i, err)
 		}
+		if s.Progress != nil {
+			s.Progress(i+1, numFrames)
+		}
 	}
 	return numFrames, nil
+}
+
+// buildFrame records the current scene state into the renderer's
+// display list: BeginFrame + camera + all live mobjects. Rasterization
+// happens separately (Renderer.Image or FrameSnapshot.Rasterize).
+func (s *Scene) buildFrame() {
+	s.Renderer.BeginFrame(s.Width, s.Height, s.bgColor())
+	s.applyCameraToRenderer()
+	s.renderAllMobjects()
+}
+
+// rasterizeMemoized turns the just-built frame into pixels, reusing
+// the previous frame's pixels when the snapshot hash matches. Falls
+// back to Renderer.Image() for renderers without snapshot support.
+func (s *Scene) rasterizeMemoized() image.Image {
+	snapper, ok := s.Renderer.(render.Snapshotter)
+	if !ok {
+		return s.Renderer.Image()
+	}
+	snap := snapper.Snapshot()
+	var img image.Image
+	if s.lastFrameImg != nil && snap.Hash() == s.lastFrameHash {
+		img = s.lastFrameImg
+	} else {
+		img = snap.Rasterize()
+	}
+	s.lastFrameHash, s.lastFrameImg = snap.Hash(), img
+	return img
 }
 
 // PlayStill emits `duration` worth of frames with no animation. Useful
@@ -138,29 +173,70 @@ func (s *Scene) ensureLive(m mobject.Mobject) {
 	s.Mobjects = append(s.Mobjects, m)
 }
 
+// runFrames drives one animation's frame loop. Animation Apply is
+// always sequential (it mutates mobject state); rasterization fans
+// out across RenderWorkers goroutines when the renderer supports
+// frame snapshots (see runFramesParallel). Both paths produce
+// byte-identical output.
 func (s *Scene) runFrames(sink FrameWriter, total time.Duration, applyAt func(t float64)) (int, error) {
 	if s.FPS <= 0 {
 		s.FPS = 60
 	}
-	fps := s.FPS
-	numFrames := int(float64(fps) * total.Seconds())
+	numFrames := int(float64(s.FPS) * total.Seconds())
 	if numFrames < 1 && total > 0 {
 		numFrames = 1
 	}
-	for i := 0; i < numFrames; i++ {
+	if numFrames == 0 {
+		return 0, nil
+	}
+	stride := s.FrameStride
+	if stride < 1 {
+		stride = 1
+	}
+	workers := s.RenderWorkers
+	if workers <= 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	if snapper, ok := s.Renderer.(render.Snapshotter); ok && workers > 1 {
+		return s.runFramesParallel(sink, numFrames, stride, applyAt, snapper, workers)
+	}
+	return s.runFramesSequential(sink, numFrames, stride, applyAt)
+}
+
+// runFramesSequential is the single-goroutine frame loop, used when
+// RenderWorkers is 1 or the renderer can't snapshot frames. It still
+// benefits from hash memoization when snapshots are available.
+func (s *Scene) runFramesSequential(sink FrameWriter, numFrames, stride int, applyAt func(t float64)) (int, error) {
+	written := 0
+	for i := 0; i < numFrames; i += stride {
 		t := 1.0
 		if numFrames > 1 {
 			t = float64(i) / float64(numFrames-1)
 		}
 		applyAt(t)
-		s.Renderer.BeginFrame(s.Width, s.Height, s.bgColor())
-		s.applyCameraToRenderer()
-		s.renderAllMobjects()
-		if err := sink.WriteFrame(s.Renderer.Image()); err != nil {
-			return i, fmt.Errorf("write frame %d: %w", i, err)
+		s.buildFrame()
+		img := s.rasterizeMemoized()
+		repeat := stride
+		if i+repeat > numFrames {
+			repeat = numFrames - i
+		}
+		for k := 0; k < repeat; k++ {
+			if err := sink.WriteFrame(img); err != nil {
+				return written, fmt.Errorf("write frame %d: %w", written, err)
+			}
+			written++
+			if s.Progress != nil {
+				s.Progress(written, numFrames)
+			}
 		}
 	}
-	return numFrames, nil
+	if stride > 1 {
+		// Coarse strides may not land on the final frame; leave the
+		// scene in its exact end state so subsequent animations (which
+		// capture state when they start) compose correctly.
+		applyAt(1)
+	}
+	return written, nil
 }
 
 // applyCameraToRenderer pushes the current camera viewport into the
@@ -186,7 +262,7 @@ func (s *Scene) renderAllMobjects() {
 		dim = s.Camera.DimAmount()
 		focusTarget = s.Camera.FocusTarget()
 	}
-	for _, m := range s.Mobjects {
+	for _, m := range s.orderedMobjects() {
 		ctx := baseCtx
 		if focusTarget != nil && dim < 1 && !sameOrDescendant(m, focusTarget) {
 			ctx.OpacityMultiplier = dim

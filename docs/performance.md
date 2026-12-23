@@ -151,16 +151,74 @@ If a change regresses an existing benchmark by >5%, investigate
 before merging. The comparison output is suitable for pasting into
 PRs.
 
+## Parallel frame rendering (shipped)
+
+The player now pipelines frames across cores while the animation clock
+stays strictly sequential. Per frame:
+
+1. **Producer** (caller's goroutine) applies the animation — which
+   mutates mobject state and therefore can't fan out — and records the
+   frame's display list into an immutable `render.FrameSnapshot`.
+   Strokes are converted to fill outlines and text to glyph paths at
+   record time, so snapshots are pure fill layers.
+2. **Workers** (`Scene.RenderWorkers`, default `GOMAXPROCS`) rasterize
+   snapshots concurrently. Fill scanning uses only per-rasterizer
+   state; the record-time conversions exist precisely because
+   `canvas.Path.Stroke`/`Settle` and font glyph lookup are NOT safe to
+   run concurrently in tdewolff/canvas.
+3. **Writer** streams frames to the sink strictly in production order.
+
+Output is byte-identical to the sequential path (covered by
+`core/scene/player_parallel_test.go`, including against the legacy
+non-snapshot loop, and `core/render/stroke_equivalence_test.go` for
+the record-time stroke conversion). Set `RenderWorkers: 1` to force
+sequential.
+
+Measured on a 10-core M-series Mac (1080p@60, real ffmpeg encode),
+parallel pipeline + frame memoization vs the previous sequential
+player:
+
+| scene | style | before | after | speedup |
+|---|---|---|---|---|
+| small | crisp | 45.1 s | 0.92 s | 49× |
+| small | sketchy | 50.6 s | 3.1 s | 16× |
+
+(The crisp gain exceeds core count because most held-still frames now
+memoize: only `direction.Pause` got the render-once fast path before;
+`animation.Wait` and narration holds re-rendered every frame.)
+
+### Frame memoization
+
+Every snapshot carries an FNV-1a hash of all visual inputs (geometry,
+styles, text, camera, background). When consecutive frames hash equal,
+the player reuses the previous frame's pixels — zero rasterizations.
+This generalizes the Pause fast path to ANY held-still stretch, which
+narration-paced videos are mostly made of.
+
+### Preview knobs
+
+- `Scene.WithFrameStride(n)` renders every nth frame and writes it n
+  times: same duration and beat timing, ~n× cheaper.
+- `render.VideoOptions.Preview()` switches the encode to CRF 28 +
+  ultrafast.
+- `Scene.WithProgress(scene.StderrProgress())` prints a cumulative
+  frame counter with live throughput, so long renders aren't opaque.
+
+Memory note: the pipeline holds up to ~2×workers frames in flight
+(≈8 MB each at 1080p, more while supersampling), so peak RSS rises
+with worker count. Lower `RenderWorkers` on memory-constrained
+machines.
+
 ## Remaining bottlenecks
 
 The dominant per-frame cost is rasterization itself (tdewolff/canvas's
 path → raster conversion). Possible future wins:
 
-- **Parallel frame rendering** — Highest-impact unshipped optimization.
-  Per-frame work is independent; with proper state-snapshotting an
-  M-core machine could render at M× speed. The challenge is that
-  `animation.Apply` mutates mobject state, so the current single-thread
-  architecture inherently serializes the pipeline.
+- **Parallel stroke conversion** — stroke → outline conversion runs on
+  the producer because tdewolff/canvas's `bentleyOttmann` uses shared
+  package-level state. If upstream makes it reentrant (or we vendor a
+  fix), that work could move into the workers too and lift the
+  pipeline's sequential floor.
 - **Rasterizer choice** — Swapping `tdewolff/canvas`'s rasterizer for
   a SIMD/vectorized path (rasterx, `golang.org/x/image/vector` with
   explicit SIMD) could shave another ~20% off frame time.
